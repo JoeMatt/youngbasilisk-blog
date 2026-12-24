@@ -1,0 +1,48 @@
+name: Check site
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Build with production Hugo
+        env:
+          HUGO_ENVIRONMENT: production
+          HUGO_ENV: production
+        run: |
+          wget -qO hugo.deb https://github.com/gohugoio/hugo/releases/download/v0.146.0/hugo_extended_0.146.0_linux-amd64.deb
+          dpkg-deb -x hugo.deb "$RUNNER_TEMP/hugo"
+          $(find "$RUNNER_TEMP/hugo" -type f -name hugo -print -quit) --minify --baseURL https://youngbasilisk.com/
+      - name: Check canonical links and icons
+        run: |
+          python3 - <<'PY'
+          from html.parser import HTMLParser
+          from pathlib import Path
+          from urllib.parse import urlsplit
+          import xml.etree.ElementTree as ET
+
+          class Head(HTMLParser):
+              def handle_starttag(self, tag, attrs):
+                  if tag != 'link':
+                      return
+                  a = dict(attrs)
+                  if a.get('rel') == 'canonical':
+                      canon.append(a['href'])
+                  if a.get('rel') in ('icon', 'mask-icon', 'apple-touch-icon'):
+                      icons.add(urlsplit(a['href']).path)
+
+          root = Path('public')
+          pages = ET.parse(root / 'sitemap.xml').findall('{*}url/{*}loc')
+          assert pages
+          for loc in pages:
+              canon, icons = [], set()
+              file = root / urlsplit(loc.text).path.strip('/') / 'index.html'
+              Head().feed(file.read_text())
+              assert canon == [loc.text], (file, canon)
+              assert icons and all((root / p.lstrip('/')).is_file() for p in icons), file
+          PY
